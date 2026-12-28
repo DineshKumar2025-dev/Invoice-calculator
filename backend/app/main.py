@@ -1,12 +1,13 @@
 import hashlib
 import json
-import shutil
+import logging
 import tempfile
+import threading
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
+from fastapi import BackgroundTasks, Depends, FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy.orm import Session
 
 from .database import (
@@ -43,6 +44,10 @@ UPLOAD_DIR = Path(__file__).resolve().parent.parent / "uploads"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 ALLOWED_EXTENSIONS = {".pdf", ".doc", ".docx", ".jpg", ".jpeg", ".png"}
 MAX_SIZE = 10 * 1024 * 1024
+logger = logging.getLogger(__name__)
+_pending_word_previews: set[str] = set()
+_word_preview_errors: dict[str, str] = {}
+_preview_state_lock = threading.Lock()
 
 
 def pending_review_status(checks):
@@ -52,6 +57,8 @@ def pending_review_status(checks):
 
 
 def invoice_response(invoice: Invoice):
+    with _preview_state_lock:
+        preview_pending = invoice.source_file in _pending_word_previews
     return {
         "id": invoice.id,
         "vendor": invoice.vendor,
@@ -66,6 +73,7 @@ def invoice_response(invoice: Invoice):
         "validation": json.loads(invoice.validation or "[]"),
         "status": invoice.status,
         "source_file": invoice.source_file,
+        "preview_pending": preview_pending,
         "file_hash": invoice.file_hash,
         "confidence": invoice.confidence,
         "clerk_decision": invoice.clerk_decision,
@@ -74,13 +82,48 @@ def invoice_response(invoice: Invoice):
     }
 
 
+def generate_word_preview(source_path: Path, preview_path: Path):
+    temporary_path = None
+    try:
+        pdf_content = convert_word_to_pdf(str(source_path))
+        with tempfile.NamedTemporaryFile(
+            dir=UPLOAD_DIR,
+            prefix=".word-preview-",
+            suffix=".pdf",
+            delete=False,
+        ) as temporary_file:
+            temporary_path = Path(temporary_file.name)
+            temporary_file.write(pdf_content)
+        temporary_path.replace(preview_path)
+    except DocumentExtractionError as error:
+        with _preview_state_lock:
+            _word_preview_errors[preview_path.name] = str(error)
+    except Exception:
+        logger.exception("Unexpected error while creating a Word document PDF preview.")
+        with _preview_state_lock:
+            _word_preview_errors[preview_path.name] = "Could not create the PDF preview. See the backend log."
+    finally:
+        for path in (temporary_path, source_path):
+            if path and path.exists():
+                try:
+                    path.unlink()
+                except OSError:
+                    logger.exception("Could not remove temporary Word preview file %s.", path)
+        with _preview_state_lock:
+            _pending_word_previews.discard(preview_path.name)
+
+
 @app.get("/api/health")
 def health():
     return {"status": "ok"}
 
 
 @app.post("/api/invoices/upload")
-async def upload_invoice(file: UploadFile = File(...), db: Session = Depends(get_db)):
+async def upload_invoice(
+    background_tasks: BackgroundTasks,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+):
     suffix = Path(file.filename or "").suffix.lower()
     if suffix not in ALLOWED_EXTENSIONS:
         raise HTTPException(400, "Supported files are PDF, DOC, DOCX, JPG and PNG.")
@@ -98,9 +141,6 @@ async def upload_invoice(file: UploadFile = File(...), db: Session = Depends(get
         .order_by(Invoice.id.asc())
         .all()
     )
-    saved_path = UPLOAD_DIR / f"{file_hash}{suffix}"
-    saved_path.write_bytes(content)
-
     if existing_hashes:
         invoice_responses = [invoice_response(invoice) for invoice in existing_hashes]
         return {
@@ -110,50 +150,79 @@ async def upload_invoice(file: UploadFile = File(...), db: Session = Depends(get
             "message": "This exact file was uploaded before.",
         }
 
+    is_word_document = suffix in {".doc", ".docx"}
+    source_path = None
+    conversion_scheduled = False
+    if is_word_document:
+        with tempfile.NamedTemporaryFile(
+            dir=UPLOAD_DIR,
+            prefix=".word-upload-",
+            suffix=suffix,
+            delete=False,
+        ) as source_file:
+            source_path = Path(source_file.name)
+            source_file.write(content)
+        saved_path = UPLOAD_DIR / f"{file_hash}.pdf"
+    else:
+        saved_path = UPLOAD_DIR / f"{file_hash}{suffix}"
+        saved_path.write_bytes(content)
+
     try:
-        raw_text = extract_text(str(saved_path))
-    except DocumentExtractionError as error:
-        raise HTTPException(422, str(error)) from error
-    invoice_sections = split_invoice_sections(raw_text)
-    if not invoice_sections:
-        raise HTTPException(422, "No readable invoice content was found in the document.")
+        try:
+            raw_text = extract_text(str(source_path if is_word_document else saved_path))
+        except DocumentExtractionError as error:
+            raise HTTPException(422, str(error)) from error
+        invoice_sections = split_invoice_sections(raw_text)
+        if not invoice_sections:
+            raise HTTPException(422, "No readable invoice content was found in the document.")
 
-    existing = db.query(Invoice).all()
-    invoices = []
-    for section in invoice_sections:
-        extracted, confidence = extract_invoice(section)
-        checks, _ = validate_invoice(extracted, [*existing, *invoices])
-        status = pending_review_status(checks)
-        invoice = Invoice(
-            vendor=extracted.vendor,
-            invoice_number=extracted.invoice_number,
-            invoice_date=extracted.invoice_date,
-            due_date=extracted.due_date,
-            subtotal=extracted.subtotal,
-            tax=extracted.tax,
-            total=extracted.total,
-            currency=extracted.currency,
-            line_items=json.dumps([item.model_dump() for item in extracted.line_items]),
-            validation=json.dumps(checks),
-            status=status,
-            source_file=saved_path.name,
-            file_hash=file_hash,
-            raw_text=section,
-            confidence=confidence,
-        )
-        db.add(invoice)
-        db.flush()
-        invoices.append(invoice)
+        existing = db.query(Invoice).all()
+        invoices = []
+        for section in invoice_sections:
+            extracted, confidence = extract_invoice(section)
+            checks, _ = validate_invoice(extracted, [*existing, *invoices])
+            status = pending_review_status(checks)
+            invoice = Invoice(
+                vendor=extracted.vendor,
+                invoice_number=extracted.invoice_number,
+                invoice_date=extracted.invoice_date,
+                due_date=extracted.due_date,
+                subtotal=extracted.subtotal,
+                tax=extracted.tax,
+                total=extracted.total,
+                currency=extracted.currency,
+                line_items=json.dumps([item.model_dump() for item in extracted.line_items]),
+                validation=json.dumps(checks),
+                status=status,
+                source_file=saved_path.name,
+                file_hash=file_hash,
+                raw_text=section,
+                confidence=confidence,
+            )
+            db.add(invoice)
+            db.flush()
+            invoices.append(invoice)
 
-    db.commit()
-    for invoice in invoices:
-        db.refresh(invoice)
-    invoice_responses = [invoice_response(invoice) for invoice in invoices]
-    return {
-        "invoice": invoice_responses[0],
-        "invoices": invoice_responses,
-        "duplicate_upload": False,
-    }
+        db.commit()
+        for invoice in invoices:
+            db.refresh(invoice)
+
+        if is_word_document:
+            with _preview_state_lock:
+                _word_preview_errors.pop(saved_path.name, None)
+                _pending_word_previews.add(saved_path.name)
+            background_tasks.add_task(generate_word_preview, source_path, saved_path)
+            conversion_scheduled = True
+
+        invoice_responses = [invoice_response(invoice) for invoice in invoices]
+        return {
+            "invoice": invoice_responses[0],
+            "invoices": invoice_responses,
+            "duplicate_upload": False,
+        }
+    finally:
+        if source_path and not conversion_scheduled and source_path.exists():
+            source_path.unlink()
 
 
 @app.get("/api/invoices")
@@ -232,6 +301,16 @@ def get_invoice_file(invoice_id: int, db: Session = Depends(get_db)):
         raise HTTPException(404, "Invoice not found.")
     path = UPLOAD_DIR / invoice.source_file
     if not path.exists():
+        with _preview_state_lock:
+            if path.name in _pending_word_previews:
+                return JSONResponse(
+                    status_code=202,
+                    content={"detail": "Word document PDF preview is still being prepared."},
+                    headers={"Retry-After": "1"},
+                )
+            preview_error = _word_preview_errors.get(path.name)
+        if preview_error:
+            raise HTTPException(422, preview_error)
         raise HTTPException(404, "Source file not found.")
     media_type = {
         ".pdf": "application/pdf",

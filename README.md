@@ -11,6 +11,7 @@ deterministic financial validation, duplicate detection, and clerk review.
 - Supabase PostgreSQL with a local SQLite fallback
 - PyMuPDF
 - RapidOCR with ONNX Runtime for local CPU OCR
+- Aspose.Words for local DOC/DOCX conversion and legacy DOC text extraction
 - python-docx for Word documents
 - Google Gemini (optional)
 
@@ -37,12 +38,15 @@ a different invoice number, keeps repeated pages with the same invoice number
 together, and adds each invoice separately to the review queue. Every newly
 extracted invoice stays pending until a clerk explicitly approves it; successful
 automated checks do not approve invoices. The Review page provides previous and
-next controls for invoices from a multi-invoice upload. PDF and DOCX text are
-read directly for extraction. Word document previews are converted locally to
-PDF and require LibreOffice on the backend server (`soffice` or `libreoffice`
-available on `PATH`, or installed in its default Windows Program Files
-location). Legacy DOC extraction also requires LibreOffice; save legacy files
-as DOCX if it is unavailable.
+next controls for invoices from a multi-invoice upload. Invoice extraction and
+database saving finish before Word-to-PDF conversion starts in the background.
+The original Word upload is kept only in a temporary file until extraction and
+conversion finish; invoice records reference the resulting PDF stored in the
+uploads folder. The review screen remains usable while the preview shows a
+loading message. Aspose.Words performs conversion locally without LibreOffice
+or Microsoft Word. Set `ASPOSE_WORDS_LICENSE_PATH` to a licensed Aspose.Words
+license file for production use; the unlicensed evaluation mode can add a
+watermark and limit document size.
 
 To use Supabase, copy the PostgreSQL connection URI from your Supabase project's
 database settings and put it in `SUPABASE_DB_URL` in `backend/.env`. Use the

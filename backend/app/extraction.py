@@ -1,13 +1,12 @@
 import os
 import re
-import shutil
-import subprocess
 import tempfile
 from datetime import datetime
 from pathlib import Path
 from zipfile import BadZipFile
 
 import fitz
+import aspose.words as aw
 from docx import Document
 from docx.opc.exceptions import PackageNotFoundError
 from docx.oxml.table import CT_Tbl
@@ -22,6 +21,13 @@ from .schemas import InvoiceExtraction, LineItem
 
 load_dotenv()
 ocr_engine = RapidOCR()
+_aspose_license_configured = False
+_aspose_document_errors = (
+    OSError,
+    aw.FileCorruptedException,
+    aw.UnsupportedFileFormatException,
+    aw.UnsupportedEncryptionException,
+)
 
 
 def ocr_image(image):
@@ -33,43 +39,40 @@ class DocumentExtractionError(Exception):
     pass
 
 
-def _libreoffice_converter() -> str | None:
-    converter = shutil.which("soffice") or shutil.which("libreoffice")
-    if converter:
-        return converter
+def _configure_aspose_license() -> None:
+    global _aspose_license_configured
+    if _aspose_license_configured:
+        return
 
-    for program_files in (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)")):
-        if program_files:
-            candidate = Path(program_files) / "LibreOffice" / "program" / "soffice.exe"
-            if candidate.is_file():
-                return str(candidate)
-    return None
+    license_path = os.getenv("ASPOSE_WORDS_LICENSE_PATH")
+    if license_path:
+        resolved_path = Path(license_path).expanduser()
+        if not resolved_path.is_file():
+            raise DocumentExtractionError(
+                "ASPOSE_WORDS_LICENSE_PATH does not point to a readable license file."
+            )
+        aw.License().set_license(str(resolved_path))
+    _aspose_license_configured = True
+
+
+def _load_aspose_document(path: str):
+    _configure_aspose_license()
+    try:
+        return aw.Document(path)
+    except _aspose_document_errors as error:
+        raise DocumentExtractionError("Aspose.Words could not read this Word document.") from error
 
 
 def convert_word_to_pdf(path: str) -> bytes:
-    converter = _libreoffice_converter()
-    if not converter:
-        raise DocumentExtractionError(
-            "Word document preview requires LibreOffice. Install it on the backend server."
-        )
-
+    document = _load_aspose_document(path)
     with tempfile.TemporaryDirectory() as output_dir:
-        try:
-            subprocess.run(
-                [converter, "--headless", "--convert-to", "pdf", "--outdir", output_dir, path],
-                check=True,
-                capture_output=True,
-                text=True,
-                timeout=60,
-            )
-        except (OSError, subprocess.SubprocessError) as error:
-            raise DocumentExtractionError(
-                "LibreOffice could not convert this Word document to PDF."
-            ) from error
-
         converted_path = Path(output_dir) / f"{Path(path).stem}.pdf"
+        try:
+            document.save(str(converted_path), aw.SaveFormat.PDF)
+        except _aspose_document_errors as error:
+            raise DocumentExtractionError("Aspose.Words could not convert this document to PDF.") from error
         if not converted_path.is_file():
-            raise DocumentExtractionError("LibreOffice did not produce a PDF preview.")
+            raise DocumentExtractionError("Aspose.Words did not produce a PDF preview.")
         return converted_path.read_bytes()
 
 
@@ -98,32 +101,11 @@ def _extract_docx_text(path: str) -> str:
 
 
 def _extract_legacy_doc_text(path: str) -> str:
-    converter = _libreoffice_converter()
-    if not converter:
-        raise DocumentExtractionError(
-            "Legacy .doc files require LibreOffice. Install it or save the document as .docx."
-        )
-
-    with tempfile.TemporaryDirectory() as output_dir:
-        try:
-            subprocess.run(
-                [converter, "--headless", "--convert-to", "docx", "--outdir", output_dir, path],
-                check=True,
-                capture_output=True,
-                text=True,
-                timeout=60,
-            )
-        except (OSError, subprocess.SubprocessError) as error:
-            raise DocumentExtractionError(
-                "LibreOffice could not convert this .doc file. Try saving it as .docx."
-            ) from error
-
-        converted_path = Path(output_dir) / f"{Path(path).stem}.docx"
-        if not converted_path.is_file():
-            raise DocumentExtractionError(
-                "LibreOffice did not produce a readable DOCX file. Try saving the document as .docx."
-            )
-        return _extract_docx_text(str(converted_path))
+    document = _load_aspose_document(path)
+    try:
+        return document.to_string(aw.SaveFormat.TEXT).strip()
+    except _aspose_document_errors as error:
+        raise DocumentExtractionError("Aspose.Words could not extract text from this DOC file.") from error
 
 
 def extract_text(path: str) -> str:

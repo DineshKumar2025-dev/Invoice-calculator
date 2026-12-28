@@ -181,8 +181,14 @@ export function InvoiceDetails({ invoice, note, onNoteChange, onDecide, onSaveEd
     setDocumentLoading(true);
     const controller = new AbortController();
     let objectUrl;
-    fetch(previewUrl, { signal: controller.signal })
-      .then(async (response) => {
+    async function loadDocument() {
+      while (!controller.signal.aborted) {
+        const response = await fetch(previewUrl, { signal: controller.signal });
+        if (response.status === 202) {
+          await new Promise((resolve) => window.setTimeout(resolve, 750));
+          continue;
+        }
+
         if (!response.ok) {
           const error = await response.json();
           throw new Error(
@@ -191,9 +197,15 @@ export function InvoiceDetails({ invoice, note, onNoteChange, onDecide, onSaveEd
               : `File request failed (${response.status} ${response.statusText}).`,
           );
         }
+
         return response.blob();
-      })
+      }
+      return null;
+    }
+
+    loadDocument()
       .then((blob) => {
+        if (!blob) return;
         objectUrl = URL.createObjectURL(blob);
         setDocumentUrl(objectUrl);
         setDocumentLoading(false);
@@ -279,6 +291,11 @@ export function InvoiceDetails({ invoice, note, onNoteChange, onDecide, onSaveEd
   }
 
   const currencyPrefix = invoice.currency ? `${invoice.currency} ` : "";
+  const previewLoadingMessage = invoice.preview_pending
+    ? "Preparing Word preview…"
+    : isWordDocument
+      ? "Preparing Word preview…"
+      : "Loading document…";
 
   return (
     <section className="panel invoice-details">
@@ -302,7 +319,7 @@ export function InvoiceDetails({ invoice, note, onNoteChange, onDecide, onSaveEd
         {documentError ? (
           <div className="document-preview-message" role="alert">{documentError}</div>
         ) : documentLoading ? (
-          <div className="document-preview-message">Loading document…</div>
+          <div className="document-preview-message">{previewLoadingMessage}</div>
         ) : isPdf || isWordDocument ? (
           <iframe title="Invoice preview" src={documentUrl} tabIndex={-1} aria-hidden="true" />
         ) : (
@@ -416,7 +433,7 @@ export function InvoiceDetails({ invoice, note, onNoteChange, onDecide, onSaveEd
               {documentError ? (
                 <div className="document-preview-message" role="alert">{documentError}</div>
               ) : documentLoading ? (
-                <div className="document-preview-message">Loading document…</div>
+                <div className="document-preview-message">{previewLoadingMessage}</div>
               ) : isWordDocument ? (
                 <div className="word-converted-preview">
                   <div className="word-converted-toolbar">

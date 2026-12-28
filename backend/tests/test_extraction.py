@@ -1,10 +1,8 @@
-from pathlib import Path
-
 import pytest
+import aspose.words as aw
 from docx import Document
 
 from app.extraction import (
-    DocumentExtractionError,
     convert_word_to_pdf,
     extract_text,
     local_fallback,
@@ -134,29 +132,28 @@ def test_docx_text_preserves_invoice_content_and_page_breaks(tmp_path):
     assert sections[1].startswith("OTHER SUPPLIES")
 
 
-def test_legacy_doc_requires_libreoffice_or_libreoffice_binary(monkeypatch):
-    monkeypatch.setattr("app.extraction._libreoffice_converter", lambda: None)
+def test_legacy_doc_text_is_extracted_with_aspose(tmp_path):
+    source_path = tmp_path / "source.docx"
+    legacy_path = tmp_path / "legacy.doc"
+    document = Document()
+    document.add_paragraph("Vendor: Northstar Supplies")
+    document.add_paragraph("Invoice number: NS-1048")
+    document.save(source_path)
 
-    with pytest.raises(DocumentExtractionError, match="require LibreOffice"):
-        extract_text("legacy.doc")
+    aw.Document(str(source_path)).save(str(legacy_path), aw.SaveFormat.DOC)
+
+    text = extract_text(str(legacy_path))
+
+    assert "Vendor: Northstar Supplies" in text
+    assert "Invoice number: NS-1048" in text
 
 
-def test_word_to_pdf_uses_libreoffice_and_reads_generated_preview(monkeypatch, tmp_path):
+def test_word_to_pdf_renders_docx_with_aspose(tmp_path):
     source_path = tmp_path / "invoice.docx"
-    source_path.write_bytes(b"word fixture")
+    document = Document()
+    document.add_paragraph("Invoice preview smoke test")
+    document.save(source_path)
 
-    def fake_run(command, **_kwargs):
-        output_dir = Path(command[command.index("--outdir") + 1])
-        (output_dir / "invoice.pdf").write_bytes(b"%PDF-1.4 preview")
+    pdf_content = convert_word_to_pdf(str(source_path))
 
-    monkeypatch.setattr("app.extraction._libreoffice_converter", lambda: "soffice")
-    monkeypatch.setattr("app.extraction.subprocess.run", fake_run)
-
-    assert convert_word_to_pdf(str(source_path)) == b"%PDF-1.4 preview"
-
-
-def test_word_to_pdf_requires_libreoffice(monkeypatch):
-    monkeypatch.setattr("app.extraction._libreoffice_converter", lambda: None)
-
-    with pytest.raises(DocumentExtractionError, match="preview requires LibreOffice"):
-        convert_word_to_pdf("invoice.docx")
+    assert pdf_content.startswith(b"%PDF-")
