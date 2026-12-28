@@ -11,6 +11,7 @@ from zipfile import BadZipFile
 
 import fitz
 import httpx
+
 from docx import Document
 from docx.opc.exceptions import PackageNotFoundError
 from docx.oxml.table import CT_Tbl
