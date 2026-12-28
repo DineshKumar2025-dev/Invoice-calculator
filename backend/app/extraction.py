@@ -1,14 +1,13 @@
+import base64
 import json
 import logging
 import os
 import re
-import tempfile
 from datetime import datetime
 from pathlib import Path
 from zipfile import BadZipFile
 
 import fitz
-import aspose.words as aw
 from docx import Document
 from docx.opc.exceptions import PackageNotFoundError
 from docx.oxml.table import CT_Tbl
@@ -17,20 +16,13 @@ from docx.table import Table
 from docx.text.paragraph import Paragraph
 from PIL import Image
 from dotenv import load_dotenv
-import google.generativeai as genai
+from google import genai
 from rapidocr import RapidOCR
 from .schemas import InvoiceExtraction, LineItem
 
 load_dotenv()
 ocr_engine = RapidOCR()
 logger = logging.getLogger(__name__)
-_aspose_license_configured = False
-_aspose_document_errors = (
-    OSError,
-    aw.FileCorruptedException,
-    aw.UnsupportedFileFormatException,
-    aw.UnsupportedEncryptionException,
-)
 
 
 def ocr_image(image):
@@ -42,41 +34,29 @@ class DocumentExtractionError(Exception):
     pass
 
 
-def _configure_aspose_license() -> None:
-    global _aspose_license_configured
-    if _aspose_license_configured:
-        return
-
-    license_path = os.getenv("ASPOSE_WORDS_LICENSE_PATH")
-    if license_path:
-        resolved_path = Path(license_path).expanduser()
-        if not resolved_path.is_file():
-            raise DocumentExtractionError(
-                "ASPOSE_WORDS_LICENSE_PATH does not point to a readable license file."
-            )
-        aw.License().set_license(str(resolved_path))
-    _aspose_license_configured = True
+def _gemini_client():
+    api_key = os.getenv("GEMINI_API_KEY")
+    if not api_key:
+        raise DocumentExtractionError("Set GEMINI_API_KEY to use Gemini document processing.")
+    return genai.Client(api_key=api_key)
 
 
-def _load_aspose_document(path: str):
-    _configure_aspose_license()
-    try:
-        return aw.Document(path)
-    except _aspose_document_errors as error:
-        raise DocumentExtractionError("Aspose.Words could not read this Word document.") from error
+def _gemini_document_input(path: str) -> dict[str, str]:
+    mime_type = {
+        ".doc": "application/msword",
+        ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    }.get(Path(path).suffix.lower())
+    if not mime_type:
+        raise DocumentExtractionError("Gemini text extraction supports DOC files only.")
+    return {
+        "type": "document",
+        "data": base64.b64encode(Path(path).read_bytes()).decode("ascii"),
+        "mime_type": mime_type,
+    }
 
 
-def convert_word_to_pdf(path: str) -> bytes:
-    document = _load_aspose_document(path)
-    with tempfile.TemporaryDirectory() as output_dir:
-        converted_path = Path(output_dir) / f"{Path(path).stem}.pdf"
-        try:
-            document.save(str(converted_path), aw.SaveFormat.PDF)
-        except _aspose_document_errors as error:
-            raise DocumentExtractionError("Aspose.Words could not convert this document to PDF.") from error
-        if not converted_path.is_file():
-            raise DocumentExtractionError("Aspose.Words did not produce a PDF preview.")
-        return converted_path.read_bytes()
+def _gemini_document_model() -> str:
+    return os.getenv("GEMINI_DOCUMENT_MODEL", "gemini-helium")
 
 
 def _extract_docx_text(path: str) -> str:
@@ -104,11 +84,25 @@ def _extract_docx_text(path: str) -> str:
 
 
 def _extract_legacy_doc_text(path: str) -> str:
-    document = _load_aspose_document(path)
     try:
-        return document.to_string(aw.SaveFormat.TEXT).strip()
-    except _aspose_document_errors as error:
-        raise DocumentExtractionError("Aspose.Words could not extract text from this DOC file.") from error
+        interaction = _gemini_client().interactions.create(
+            model=_gemini_document_model(),
+            input=[
+                _gemini_document_input(path),
+                {
+                    "type": "text",
+                    "text": (
+                        "Extract all invoice text in reading order as plain text. Preserve "
+                        "table rows and page boundaries where possible. Do not summarize."
+                    ),
+                },
+            ],
+        )
+    except DocumentExtractionError:
+        raise
+    except Exception as error:
+        raise DocumentExtractionError("Gemini could not extract text from this DOC file.") from error
+    return (interaction.output_text or "").strip()
 
 
 def extract_text(path: str) -> str:
@@ -370,10 +364,12 @@ def recover_missing_image_fields(
     )
 
     try:
-        genai.configure(api_key=api_key)
-        model = genai.GenerativeModel(os.getenv("GEMINI_MODEL", "gemini-1.5-flash"))
+        client = genai.Client(api_key=api_key)
         with Image.open(image_path) as image:
-            response = model.generate_content([prompt, image])
+            response = client.models.generate_content(
+                model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
+                contents=[prompt, image],
+            )
         cleaned = response.text.strip().strip("`")
         if cleaned.lower().startswith("json"):
             cleaned = cleaned[4:].strip()
@@ -399,15 +395,17 @@ def extract_invoice(raw_text: str) -> tuple[InvoiceExtraction, float]:
         return local_fallback(raw_text), 0.35
 
     try:
-        genai.configure(api_key=api_key)
-        model = genai.GenerativeModel(os.getenv("GEMINI_MODEL", "gemini-1.5-flash"))
+        client = genai.Client(api_key=api_key)
         prompt = (
             "Extract the invoice into valid JSON only. Use these fields: "
             "vendor, invoice_number, invoice_date, due_date, line_items "
             "(description, quantity, unit_price, amount), subtotal, tax, total, currency. "
             "Use null for unknown values. Do not include markdown.\n\n" + raw_text
         )
-        response = model.generate_content(prompt)
+        response = client.models.generate_content(
+            model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
+            contents=prompt,
+        )
         cleaned = response.text.strip().strip("`")
         if cleaned.lower().startswith("json"):
             cleaned = cleaned[4:].strip()

@@ -16,7 +16,7 @@
 
 ## Assumptions
 
-- The demonstration supports PDF, DOC, DOCX, JPG, JPEG and PNG; Word uploads are extracted first, then converted to a persistent PDF preview in the background.
+- The demonstration supports PDF, DOC, DOCX, JPG, JPEG and PNG; Word uploads are extracted and stored in their original format for download from Review.
 - INR is the default currency.
 - Vendor plus normalized invoice number identifies a potential duplicate.
 - The SHA-256 file hash detects exact repeated uploads.

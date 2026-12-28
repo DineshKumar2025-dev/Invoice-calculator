@@ -1,10 +1,7 @@
-import pytest
-import aspose.words as aw
 from docx import Document
 from PIL import Image
 
 from app.extraction import (
-    convert_word_to_pdf,
     extract_text,
     local_fallback,
     ocr_image,
@@ -111,15 +108,17 @@ def test_gemini_image_recovery_fills_only_missing_invoice_fields(monkeypatch, tm
             '"invoice_date":"2026-12-01","subtotal":90,"tax":10,"total":100}'
         )
 
-    class FakeModel:
-        def generate_content(self, contents):
-            requested_prompts.append(contents[0])
-            assert isinstance(contents[1], Image.Image)
+    class FakeModels:
+        def generate_content(self, **kwargs):
+            requested_prompts.append(kwargs["contents"][0])
+            assert isinstance(kwargs["contents"][1], Image.Image)
             return FakeResponse()
 
+    class FakeClient:
+        models = FakeModels()
+
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
-    monkeypatch.setattr("app.extraction.genai.configure", lambda **_: None)
-    monkeypatch.setattr("app.extraction.genai.GenerativeModel", lambda _: FakeModel())
+    monkeypatch.setattr("app.extraction.genai.Client", lambda **_: FakeClient())
     invoice = InvoiceExtraction(vendor="OCR Vendor", total=120)
 
     recovered, confidence = recover_missing_image_fields(
@@ -188,28 +187,27 @@ def test_docx_text_preserves_invoice_content_and_page_breaks(tmp_path):
     assert sections[1].startswith("OTHER SUPPLIES")
 
 
-def test_legacy_doc_text_is_extracted_with_aspose(tmp_path):
-    source_path = tmp_path / "source.docx"
+def test_legacy_doc_text_is_extracted_with_gemini(monkeypatch, tmp_path):
     legacy_path = tmp_path / "legacy.doc"
-    document = Document()
-    document.add_paragraph("Vendor: Northstar Supplies")
-    document.add_paragraph("Invoice number: NS-1048")
-    document.save(source_path)
+    legacy_path.write_bytes(b"legacy Word document")
+    requested = {}
 
-    aw.Document(str(source_path)).save(str(legacy_path), aw.SaveFormat.DOC)
+    class FakeInteraction:
+        output_text = "Vendor: Northstar Supplies\nInvoice number: NS-1048"
+
+    class FakeInteractions:
+        def create(self, **kwargs):
+            requested.update(kwargs)
+            return FakeInteraction()
+
+    class FakeClient:
+        interactions = FakeInteractions()
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setattr("app.extraction.genai.Client", lambda **_: FakeClient())
 
     text = extract_text(str(legacy_path))
 
     assert "Vendor: Northstar Supplies" in text
     assert "Invoice number: NS-1048" in text
-
-
-def test_word_to_pdf_renders_docx_with_aspose(tmp_path):
-    source_path = tmp_path / "invoice.docx"
-    document = Document()
-    document.add_paragraph("Invoice preview smoke test")
-    document.save(source_path)
-
-    pdf_content = convert_word_to_pdf(str(source_path))
-
-    assert pdf_content.startswith(b"%PDF-")
+    assert requested["input"][0]["mime_type"] == "application/msword"

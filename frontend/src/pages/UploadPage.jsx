@@ -12,7 +12,7 @@ export default function UploadPage({ uploading, onChooseFile }) {
       <div className="upload-dropzone">
         <div className="upload-symbol" aria-hidden="true">↑</div>
         <h3>{uploading ? "Extracting invoices..." : "Choose a document to process"}</h3>
-        <p>Supported formats: PDF, DOCX, DOC, JPG and PNG. Legacy DOC files require LibreOffice. Maximum file size: 10 MB.</p>
+        <p>Supported formats: PDF, DOCX, DOC, JPG and PNG. Word files are kept in their original format and can be downloaded from Review. Legacy DOC extraction requires a Gemini API key. Maximum file size: 10 MB.</p>
         <button type="button" className="primary-button" onClick={onChooseFile} disabled={uploading}>
           {uploading ? "Processing..." : "Choose invoice"}
         </button>
