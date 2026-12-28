@@ -1,0 +1,8 @@
+{
+  "name": "invoiceguard-ai",
+  "private": true,
+  "scripts": {
+    "api": "cd backend && .venv\\Scripts\\python.exe -m uvicorn app.main:app --reload --port 8000",
+    "dev": "npm --prefix frontend run dev"
+  }
+}
