@@ -10,7 +10,8 @@ deterministic financial validation, duplicate detection, and clerk review.
 - FastAPI
 - Supabase PostgreSQL with a local SQLite fallback
 - PyMuPDF
-- Tesseract OCR
+- RapidOCR with ONNX Runtime for local CPU OCR
+- python-docx for Word documents
 - Google Gemini (optional)
 
 ## Run locally
@@ -26,8 +27,22 @@ copy .env.example .env
 uvicorn app.main:app --reload --port 8000
 ```
 
-Set `GEMINI_API_KEY` in `backend/.env` to enable AI extraction. Without a key,
-the app uses conservative local parsing and remains usable.
+RapidOCR runs OCR locally; its model files may be downloaded on the first OCR
+run. If `GEMINI_API_KEY` is set, extracted invoice text is also sent to Google
+Gemini for structured extraction. Leave it empty to keep extraction local; the
+app then uses its conservative local parser.
+
+Uploads may contain multiple invoices. The backend separates them when it finds
+a different invoice number, keeps repeated pages with the same invoice number
+together, and adds each invoice separately to the review queue. Every newly
+extracted invoice stays pending until a clerk explicitly approves it; successful
+automated checks do not approve invoices. The Review page provides previous and
+next controls for invoices from a multi-invoice upload. PDF and DOCX text are
+read directly for extraction. Word document previews are converted locally to
+PDF and require LibreOffice on the backend server (`soffice` or `libreoffice`
+available on `PATH`, or installed in its default Windows Program Files
+location). Legacy DOC extraction also requires LibreOffice; save legacy files
+as DOCX if it is unavailable.
 
 To use Supabase, copy the PostgreSQL connection URI from your Supabase project's
 database settings and put it in `SUPABASE_DB_URL` in `backend/.env`. Use the
@@ -61,5 +76,6 @@ Open `http://localhost:5173`.
 - `POST /api/invoices/upload`
 - `GET /api/invoices`
 - `GET /api/invoices/{id}`
+- `PATCH /api/invoices/{id}`
 - `POST /api/invoices/{id}/decision`
 - `GET /api/health`

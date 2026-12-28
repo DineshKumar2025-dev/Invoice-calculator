@@ -18,6 +18,7 @@ export default function App() {
   const [activePage, setActivePage] = useState(getPageFromHash);
   const [invoices, setInvoices] = useState([]);
   const [selected, setSelected] = useState(null);
+  const [uploadBatchIds, setUploadBatchIds] = useState([]);
   const [uploading, setUploading] = useState(false);
   const [message, setMessage] = useState("");
   const [note, setNote] = useState("");
@@ -56,9 +57,16 @@ export default function App() {
       const response = await fetch(`${API_BASE_URL}/api/invoices/upload`, { method: "POST", body: form });
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || "Upload failed.");
-      setSelected(data.invoice);
-      setNote(data.invoice.decision_note || "");
-      setMessage(data.duplicate_upload ? "Potential duplicate: this exact file was uploaded before." : "Invoice uploaded and processed.");
+      const uploadedInvoices = data.invoices || (data.invoice ? [data.invoice] : []);
+      if (!uploadedInvoices.length) throw new Error("No invoices were returned for this document.");
+      setUploadBatchIds(uploadedInvoices.map((invoice) => invoice.id));
+      setSelected(uploadedInvoices[0]);
+      setNote(uploadedInvoices[0].decision_note || "");
+      const invoiceCount = uploadedInvoices.length;
+      const invoiceLabel = `${invoiceCount} invoice${invoiceCount === 1 ? "" : "s"}`;
+      setMessage(data.duplicate_upload
+        ? `This exact document was uploaded before; showing ${invoiceLabel}.`
+        : `Processed ${invoiceLabel} from this document.`);
       await loadInvoices();
       navigate("review");
     } catch (error) {
@@ -88,6 +96,21 @@ export default function App() {
     }
   }
 
+  async function saveInvoiceEdits(invoiceId, updates) {
+    const response = await fetch(`${API_BASE_URL}/api/invoices/${invoiceId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(updates),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || "Could not update invoice details.");
+    setSelected(data);
+    setNote(data.decision_note || "");
+    await loadInvoices();
+    setMessage("Invoice details saved and verification checks rerun.");
+    return data;
+  }
+
   function openInvoice(invoice) {
     setSelected(invoice);
     setNote(invoice.decision_note || "");
@@ -112,7 +135,7 @@ export default function App() {
           ref={fileInput}
           className="visually-hidden"
           type="file"
-          accept=".pdf,.jpg,.jpeg,.png"
+          accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"
           onChange={upload}
           disabled={uploading}
           aria-label="Choose invoice file"
@@ -134,7 +157,9 @@ export default function App() {
             <ReviewPage
               invoices={invoices}
               selected={selected}
+              uploadBatchIds={uploadBatchIds}
               onSelect={selectForReview}
+              onSaveEdits={saveInvoiceEdits}
               note={note}
               onNoteChange={setNote}
               onDecide={decide}

@@ -115,6 +115,11 @@ button.metric-card { color: inherit; font: inherit; cursor: pointer; }
 .metric-card strong { font-size: 21px; }
 .metric-card span { color: #7b8495; font-size: 12px; }
 .review-layout { display: grid; grid-template-columns: minmax(280px, .75fr) minmax(380px, 1.25fr); gap: 14px; align-items: start; }
+.review-detail-column { min-width: 0; }
+.invoice-carousel { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; padding: 8px 12px; border: 1px solid #dde4ee; border-radius: 8px; background: #fff; color: #34425a; font-size: 13px; }
+.invoice-carousel span { flex: 1; text-align: center; }
+.invoice-carousel button { width: 36px; height: 34px; border: 1px solid #ccd5e3; border-radius: 6px; background: #f5f7fb; color: #3157d5; font-size: 21px; cursor: pointer; }
+.invoice-carousel button:disabled { opacity: .4; cursor: not-allowed; }
 .queue-panel { position: sticky; top: 96px; }
 .empty-selection { display: flex; min-height: 210px; flex-direction: column; justify-content: center; align-items: center; gap: 8px; color: #7b8495; text-align: center; }
 .empty-selection strong { color: #172033; }
@@ -136,6 +141,12 @@ button.metric-card { color: inherit; font: inherit; cursor: pointer; }
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th { text-align: left; color: #778196; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
 th, td { padding: 12px 10px; border-bottom: 1px solid #edf0f5; }
+.table-pagination { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border-top: 1px solid #edf0f5; color: #626d80; font-size: 12px; }
+.pagination-controls { display: flex; align-items: center; gap: 10px; }
+.pagination-controls label { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.pagination-controls select, .pagination-controls button { min-height: 32px; border: 1px solid #ccd5e3; border-radius: 6px; padding: 4px 8px; background: #fff; color: #34425a; font: inherit; }
+.pagination-controls button { cursor: pointer; }
+.pagination-controls button:disabled { opacity: .5; cursor: not-allowed; }
 .history tbody tr { cursor: pointer; }
 .history tbody tr:hover, .history tbody tr.active { background: #f4f7ff; }
 .status { display: inline-block; border-radius: 999px; padding: 5px 8px; font-size: 11px; font-weight: 800; white-space: nowrap; }
@@ -151,8 +162,12 @@ th, td { padding: 12px 10px; border-bottom: 1px solid #edf0f5; }
 .detail-header h2 { margin: 4px 0 0; }
 .eyebrow { margin: 0; color: #7b8495; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; }
 .confidence { margin: 18px 0; padding: 10px 12px; background: #f5f7fb; border-radius: 7px; font-size: 13px; }
+.field-controls { display: flex; justify-content: flex-end; margin-bottom: 8px; }
+.lock-button { border: 1px solid #ccd5e3; border-radius: 6px; padding: 7px 10px; background: #f5f7fb; color: #34425a; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+.lock-button:disabled { opacity: 1; cursor: default; }
 .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0 0 20px; }
 .fields div { border: 1px solid #edf0f5; border-radius: 7px; padding: 10px; }
+.fields input { width: 100%; min-width: 0; height: 34px; border: 1px solid #ccd5e3; border-radius: 5px; padding: 0 8px; font: inherit; font-size: 13px; }
 dt { color: #7b8495; font-size: 11px; margin-bottom: 5px; }
 dd { margin: 0; font-weight: 700; font-size: 13px; }
 h3 { font-size: 14px; margin: 18px 0 8px; }
@@ -165,6 +180,12 @@ h3 { font-size: 14px; margin: 18px 0 8px; }
 textarea { width: 100%; min-height: 70px; resize: vertical; margin-top: 14px; border: 1px solid #ccd5e3; border-radius: 7px; padding: 10px; font: inherit; }
 .actions { display: flex; gap: 8px; margin-top: 10px; }
 .actions button { border: 0; border-radius: 6px; padding: 9px 12px; font-weight: 700; cursor: pointer; }
+.actions button:disabled { opacity: .55; cursor: not-allowed; }
+.invoice-edit-actions { display: flex; justify-content: flex-end; gap: 8px; margin: -8px 0 18px; }
+.invoice-edit-actions button { border-radius: 6px; padding: 9px 12px; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+.invoice-edit-actions button:disabled { opacity: .6; cursor: wait; }
+.cancel-edit { border: 1px solid #ccd5e3; background: #fff; color: #34425a; }
+.edit-error { color: #9e3531; font-size: 12px; }
 .approve { background: #287a50; color: #fff; }
 .review-button { background: #fff0cf; color: #765417; }
 .reject { background: #ffe1df; color: #9e3531; }
@@ -174,6 +195,24 @@ textarea { width: 100%; min-height: 70px; resize: vertical; margin-top: 14px; bo
 .invoice-details .detail-header h3 { margin: 4px 0 0; font-size: 16px; }
 .invoice-details .preview { height: 270px; border: 1px solid #e3e8f0; border-radius: 8px; overflow: hidden; }
 .invoice-details .preview iframe, .invoice-details .preview img { display: block; width: 100%; height: 100%; min-height: 0; border: 0; object-fit: contain; }
+.preview-clickable { position: relative; cursor: zoom-in; }
+.preview-clickable iframe, .preview-clickable img { pointer-events: none; }
+.preview-clickable:focus-visible { outline: 3px solid #3157d5; outline-offset: 2px; }
+.preview-open-hint { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); padding: 8px 12px; border-radius: 6px; background: rgba(23, 32, 51, .82); color: #fff; font-size: 12px; pointer-events: none; white-space: nowrap; }
+.document-preview-message { display: grid; min-height: 100%; place-content: center; padding: 20px; color: #626d80; font-size: 13px; text-align: center; }
+.document-modal-backdrop { position: fixed; z-index: 20; inset: 0; display: grid; place-items: center; padding: 24px; background: rgba(18, 27, 44, .68); }
+.document-modal { display: flex; width: min(1100px, 100%); height: min(90vh, 900px); flex-direction: column; overflow: hidden; border-radius: 12px; background: #fff; box-shadow: 0 24px 80px rgba(0, 0, 0, .3); }
+.document-modal-header { display: flex; flex: 0 0 auto; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 18px; border-bottom: 1px solid #dde4ee; }
+.document-modal-header h2 { overflow: hidden; margin: 0; font-size: 16px; text-overflow: ellipsis; white-space: nowrap; }
+.document-modal-close { display: grid; width: 36px; height: 36px; flex: 0 0 auto; place-items: center; border: 0; border-radius: 6px; background: #f0f3f8; color: #34425a; font-size: 25px; cursor: pointer; }
+.document-modal-body { min-height: 0; flex: 1; overflow: auto; background: #f4f7fb; }
+.document-modal-body iframe { display: block; width: 100%; height: 100%; border: 0; background: #fff; }
+.document-modal-body > img { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+.document-modal-body .document-preview-message { height: 100%; }
+.word-converted-preview { display: flex; width: 100%; height: 100%; flex-direction: column; }
+.word-converted-toolbar { display: flex; flex: 0 0 auto; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 14px; border-bottom: 1px solid #dde4ee; background: #fff; color: #626d80; font-size: 12px; }
+.word-converted-toolbar a { color: #3157d5; font-weight: 700; }
+.document-modal-body .word-converted-preview iframe { min-height: 0; flex: 1; }
 .invoice-details .actions { flex-wrap: wrap; }
 .empty-row { padding: 24px; color: #7b8495; text-align: center; }
 .muted { color: #7b8495; }
@@ -196,6 +235,11 @@ textarea { width: 100%; min-height: 70px; resize: vertical; margin-top: 14px; bo
   .topbar-copy p { max-width: 220px; line-height: 1.4; }
   .topbar .upload-button { padding: 9px; font-size: 11px; white-space: nowrap; }
   .page-content { padding: 16px 12px 26px; }
+  .document-modal-backdrop { padding: 8px; }
+  .document-modal { width: 100%; height: 92vh; border-radius: 9px; }
+  .document-modal-header { padding: 10px 12px; }
+  .table-pagination { align-items: flex-start; flex-direction: column; }
+  .pagination-controls { width: 100%; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
   .page-heading h2 { font-size: 20px; }
   .metric-row { gap: 7px; }
   .metric-card { padding: 11px 9px; }

@@ -19,3 +19,14 @@ class InvoiceExtraction(BaseModel):
     tax: Optional[float] = None
     total: Optional[float] = None
     currency: str = "INR"
+
+
+class InvoiceUpdate(BaseModel):
+    vendor: Optional[str] = None
+    invoice_number: Optional[str] = None
+    invoice_date: Optional[str] = None
+    due_date: Optional[str] = None
+    subtotal: Optional[float] = None
+    tax: Optional[float] = None
+    total: Optional[float] = None
+    currency: Optional[str] = None

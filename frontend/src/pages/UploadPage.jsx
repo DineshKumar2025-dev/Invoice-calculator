@@ -7,16 +7,16 @@ export default function UploadPage({ uploading, onChooseFile }) {
       <PageHeading
         eyebrow="Module 01"
         title="Invoice upload & extraction"
-        description="Upload a PDF or image to extract invoice details and run automated checks."
+        description="Upload a document containing one or more invoices to extract details and run automated checks for each."
       />
       <div className="upload-dropzone">
         <div className="upload-symbol" aria-hidden="true">↑</div>
-        <h3>{uploading ? "Extracting invoice..." : "Select an invoice to get started"}</h3>
-        <p>Supported formats: PDF, JPG, JPEG and PNG. Maximum file size: 10 MB.</p>
+        <h3>{uploading ? "Extracting invoices..." : "Choose a document to process"}</h3>
+        <p>Supported formats: PDF, DOCX, DOC, JPG and PNG. Legacy DOC files require LibreOffice. Maximum file size: 10 MB.</p>
         <button type="button" className="primary-button" onClick={onChooseFile} disabled={uploading}>
           {uploading ? "Processing..." : "Choose invoice"}
         </button>
-        <p className="muted small">The file is extracted, verified, and added to the clerk review queue.</p>
+        <p className="muted small">Each detected invoice is extracted, verified, and added to the clerk review queue.</p>
       </div>
     </section>
   );

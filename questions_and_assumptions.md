@@ -16,11 +16,12 @@
 
 ## Assumptions
 
-- The demonstration supports PDF, JPG, JPEG and PNG.
+- The demonstration supports PDF, DOC, DOCX, JPG, JPEG and PNG; Word previews require local LibreOffice conversion.
 - INR is the default currency.
 - Vendor plus normalized invoice number identifies a potential duplicate.
 - The SHA-256 file hash detects exact repeated uploads.
 - AI extraction is assistance only; Python performs verification.
+- Every newly extracted invoice requires explicit clerk approval before it becomes verified.
 - Missing fields, mismatches and duplicates require human review.
 - Approving an invoice is blocked while verification warnings remain.
 - The application does not initiate payments.
