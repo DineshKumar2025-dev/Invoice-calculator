@@ -142,7 +142,9 @@ export function InvoiceDetails({ invoice, note, onNoteChange, onDecide, onSaveEd
   const fileUrl = `${API_BASE_URL}/api/invoices/${invoice.id}/file`;
   const isPdf = invoice.source_file?.toLowerCase().endsWith(".pdf");
   const isWordDocument = /\.(doc|docx)$/i.test(invoice.source_file || "");
-  const isHtmlPreview = invoice.source_file?.toLowerCase().endsWith(".html");
+  const previewUrl = isWordDocument
+    ? `${API_BASE_URL}/api/invoices/${invoice.id}/preview`
+    : fileUrl;
   const lineItems = invoice.line_items || [];
   const lineItemPageCount = Math.max(1, Math.ceil(lineItems.length / lineItemPageSize));
   const currentLineItemPage = Math.min(lineItemPage, lineItemPageCount);
@@ -176,17 +178,12 @@ export function InvoiceDetails({ invoice, note, onNoteChange, onDecide, onSaveEd
   useEffect(() => {
     setDocumentUrl("");
     setDocumentError("");
-    if (isWordDocument) {
-      setDocumentLoading(false);
-      return undefined;
-    }
-
     setDocumentLoading(true);
     const controller = new AbortController();
     let objectUrl;
     async function loadDocument() {
       while (!controller.signal.aborted) {
-        const response = await fetch(fileUrl, { signal: controller.signal });
+        const response = await fetch(previewUrl, { signal: controller.signal });
         if (response.status === 202) {
           await new Promise((resolve) => window.setTimeout(resolve, 750));
           continue;
@@ -224,7 +221,7 @@ export function InvoiceDetails({ invoice, note, onNoteChange, onDecide, onSaveEd
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [fileUrl, isWordDocument]);
+  }, [previewUrl]);
 
   function updateDraft(field, value) {
     setDraft((current) => ({ ...current, [field]: value }));
@@ -294,7 +291,11 @@ export function InvoiceDetails({ invoice, note, onNoteChange, onDecide, onSaveEd
   }
 
   const currencyPrefix = invoice.currency ? `${invoice.currency} ` : "";
-  const previewLoadingMessage = "Loading document…";
+  const previewLoadingMessage = invoice.preview_pending
+    ? "Preparing Word preview…"
+    : isWordDocument
+      ? "Preparing Word preview…"
+      : "Loading document…";
 
   return (
     <section className="panel invoice-details">
@@ -306,7 +307,7 @@ export function InvoiceDetails({ invoice, note, onNoteChange, onDecide, onSaveEd
         className="preview preview-clickable"
         role="button"
         tabIndex={0}
-        aria-label="Open invoice document"
+        aria-label="Open invoice document preview"
         onClick={() => setIsDocumentOpen(true)}
         onKeyDown={(event) => {
           if (event.key === "Enter" || event.key === " ") {
@@ -319,16 +320,8 @@ export function InvoiceDetails({ invoice, note, onNoteChange, onDecide, onSaveEd
           <div className="document-preview-message" role="alert">{documentError}</div>
         ) : documentLoading ? (
           <div className="document-preview-message">{previewLoadingMessage}</div>
-        ) : isWordDocument ? (
-          <div className="document-preview-message">Word document. Download to view.</div>
-        ) : isPdf || isHtmlPreview ? (
-          <iframe
-            title="Invoice preview"
-            src={documentUrl}
-            sandbox={isHtmlPreview ? "" : undefined}
-            tabIndex={-1}
-            aria-hidden="true"
-          />
+        ) : isPdf || isWordDocument ? (
+          <iframe title="Invoice preview" src={documentUrl} tabIndex={-1} aria-hidden="true" />
         ) : (
           <img src={documentUrl} alt="" aria-hidden="true" />
         )}
@@ -430,7 +423,7 @@ export function InvoiceDetails({ invoice, note, onNoteChange, onDecide, onSaveEd
               <button
                 type="button"
                 className="document-modal-close"
-                aria-label="Close document viewer"
+                aria-label="Close document preview"
                 onClick={() => setIsDocumentOpen(false)}
               >
                 ×
@@ -442,18 +435,12 @@ export function InvoiceDetails({ invoice, note, onNoteChange, onDecide, onSaveEd
               ) : documentLoading ? (
                 <div className="document-preview-message">{previewLoadingMessage}</div>
               ) : isWordDocument ? (
-                <div className="document-preview-message word-download-prompt">
-                  <p>This Word document is kept in its original format.</p>
-                  <a className="primary-button" href={fileUrl}>
-                    Download Word document
-                  </a>
-                </div>
-              ) : isHtmlPreview ? (
                 <div className="word-converted-preview">
                   <div className="word-converted-toolbar">
-                    <span>Saved HTML preview</span>
+                    <span>PDF preview</span>
+                    <a href={fileUrl}>Download original Word document</a>
                   </div>
-                  <iframe title="Saved HTML preview" src={documentUrl} sandbox="" />
+                  <iframe title="Converted Word document preview" src={documentUrl} />
                 </div>
               ) : isPdf ? (
                 <iframe title="Full invoice document" src={documentUrl} />

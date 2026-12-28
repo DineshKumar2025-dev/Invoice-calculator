@@ -74,12 +74,38 @@ def test_upload_returns_each_invoice_and_duplicate_document(monkeypatch, tmp_pat
             assert file_response.headers["content-type"] == "application/pdf"
             assert file_response.headers["content-disposition"].startswith("inline;")
 
+            converted_previews = []
+            word_processing_steps = []
+
+            def fake_word_to_pdf(path):
+                assert word_processing_steps == ["extracted"]
+                assert Path(path).read_bytes() == b"word fixture"
+                persisted_db = test_session()
+                try:
+                    persisted_invoice = (
+                        persisted_db.query(main.Invoice)
+                        .filter(main.Invoice.invoice_number == "C-300")
+                        .one()
+                    )
+                    assert persisted_invoice.source_file.endswith(".pdf")
+                finally:
+                    persisted_db.close()
+                word_processing_steps.append("converted")
+                converted_previews.append(path)
+                return b"%PDF-1.4 converted preview"
+
             def fake_extract_word(path):
                 assert Path(path).suffix == ".docx"
                 assert Path(path).read_bytes() == b"word fixture"
+                word_processing_steps.append("extracted")
                 return "Vendor C\nInvoice number: C-300\nInvoice total: 300.00"
 
-            monkeypatch.setattr(main, "extract_text", fake_extract_word)
+            monkeypatch.setattr(
+                main,
+                "extract_text",
+                fake_extract_word,
+            )
+            monkeypatch.setattr(main, "convert_word_to_pdf", fake_word_to_pdf)
             word_response = client.post(
                 "/api/invoices/upload",
                 files={
@@ -91,18 +117,30 @@ def test_upload_returns_each_invoice_and_duplicate_document(monkeypatch, tmp_pat
                 },
             )
             assert word_response.status_code == 200
+            assert word_processing_steps == ["extracted", "converted"]
             word_invoice_id = word_response.json()["invoice"]["id"]
-            assert word_response.json()["invoice"]["source_file"].endswith(".docx")
+            assert word_response.json()["invoice"]["source_file"].endswith(".pdf")
+            assert word_response.json()["invoice"]["preview_pending"] is True
             assert not list(tmp_path.glob(".word-upload-*"))
-            assert (tmp_path / word_response.json()["invoice"]["source_file"]).read_bytes() == b"word fixture"
+            assert not list(tmp_path.glob("*.docx"))
             assert not list(tmp_path.glob("*.doc"))
 
-            stored_word_response = client.get(f"/api/invoices/{word_invoice_id}/file")
-            assert stored_word_response.content == b"word fixture"
-            assert stored_word_response.headers["content-type"] == (
-                "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-            )
-            assert stored_word_response.headers["content-disposition"].startswith("attachment;")
+            pdf_path = tmp_path / word_response.json()["invoice"]["source_file"]
+            pdf_path.unlink()
+            main._pending_word_previews.add(pdf_path.name)
+            pending_response = client.get(f"/api/invoices/{word_invoice_id}/file")
+            assert pending_response.status_code == 202
+            main._pending_word_previews.discard(pdf_path.name)
+            pdf_path.write_bytes(b"%PDF-1.4 converted preview")
+
+            stored_pdf_response = client.get(f"/api/invoices/{word_invoice_id}/file")
+            assert stored_pdf_response.content == b"%PDF-1.4 converted preview"
+            assert stored_pdf_response.headers["content-type"] == "application/pdf"
+            assert stored_pdf_response.headers["content-disposition"].startswith("inline;")
+            assert client.get("/api/invoices").json()[0]["preview_pending"] is False
+
+            client.get(f"/api/invoices/{word_invoice_id}/file")
+            assert len(converted_previews) == 1
 
             duplicate_word_response = client.post(
                 "/api/invoices/upload",
@@ -116,6 +154,7 @@ def test_upload_returns_each_invoice_and_duplicate_document(monkeypatch, tmp_pat
             )
             assert duplicate_word_response.status_code == 200
             assert duplicate_word_response.json()["duplicate_upload"] is True
+            assert len(converted_previews) == 1
 
             image_recoveries = []
 
