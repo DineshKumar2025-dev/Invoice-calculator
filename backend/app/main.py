@@ -21,6 +21,7 @@ from .extraction import (
     convert_word_to_pdf,
     extract_invoice,
     extract_text,
+    recover_missing_image_fields,
     split_invoice_sections,
 )
 from .models import Base, Invoice
@@ -180,6 +181,13 @@ async def upload_invoice(
         invoices = []
         for section in invoice_sections:
             extracted, confidence = extract_invoice(section)
+            if suffix in {".jpg", ".jpeg", ".png"}:
+                extracted, confidence = recover_missing_image_fields(
+                    section,
+                    str(saved_path),
+                    extracted,
+                    confidence,
+                )
             checks, _ = validate_invoice(extracted, [*existing, *invoices])
             status = pending_review_status(checks)
             invoice = Invoice(

@@ -29,9 +29,10 @@ uvicorn app.main:app --reload --port 8000
 ```
 
 RapidOCR runs OCR locally; its model files may be downloaded on the first OCR
-run. If `GEMINI_API_KEY` is set, extracted invoice text is also sent to Google
-Gemini for structured extraction. Leave it empty to keep extraction local; the
-app then uses its conservative local parser.
+run. If `GEMINI_API_KEY` is set, extracted invoice text is sent to Google Gemini
+for structured extraction. For image uploads, the image is also sent to Gemini
+only when fields remain missing after OCR/text extraction. Leave the key empty
+to keep extraction local; missing values can then be entered in Review.
 
 Uploads may contain multiple invoices. The backend separates them when it finds
 a different invoice number, keeps repeated pages with the same invoice number

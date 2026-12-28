@@ -156,6 +156,27 @@ def test_upload_returns_each_invoice_and_duplicate_document(monkeypatch, tmp_pat
             assert duplicate_word_response.json()["duplicate_upload"] is True
             assert len(converted_previews) == 1
 
+            image_recoveries = []
+
+            def fake_image_recovery(text, image_path, invoice, confidence):
+                image_recoveries.append((text, Path(image_path).suffix))
+                return invoice.model_copy(update={"due_date": "2026-12-30"}), max(confidence, 0.8)
+
+            monkeypatch.setattr(
+                main,
+                "extract_text",
+                lambda _: "Vendor D\nInvoice number: D-400\nInvoice total: 400.00",
+            )
+            monkeypatch.setattr(main, "recover_missing_image_fields", fake_image_recovery)
+            image_response = client.post(
+                "/api/invoices/upload",
+                files={"file": ("invoice.jpg", b"image fixture", "image/jpeg")},
+            )
+            assert image_response.status_code == 200
+            assert image_response.json()["invoice"]["due_date"] == "2026-12-30"
+            assert len(image_recoveries) == 1
+            assert image_recoveries[0][1] == ".jpg"
+
             edit_response = client.patch(
                 f"/api/invoices/{first_result['invoice']['id']}",
                 json={

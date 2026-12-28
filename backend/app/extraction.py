@@ -1,3 +1,5 @@
+import json
+import logging
 import os
 import re
 import tempfile
@@ -21,6 +23,7 @@ from .schemas import InvoiceExtraction, LineItem
 
 load_dotenv()
 ocr_engine = RapidOCR()
+logger = logging.getLogger(__name__)
 _aspose_license_configured = False
 _aspose_document_errors = (
     OSError,
@@ -329,6 +332,67 @@ def local_fallback(raw_text: str) -> InvoiceExtraction:
     )
 
 
+def recover_missing_image_fields(
+    raw_text: str,
+    image_path: str,
+    invoice: InvoiceExtraction,
+    confidence: float,
+) -> tuple[InvoiceExtraction, float]:
+    api_key = os.getenv("GEMINI_API_KEY")
+    if not api_key:
+        return invoice, confidence
+
+    fields = (
+        "vendor",
+        "invoice_number",
+        "invoice_date",
+        "due_date",
+        "line_items",
+        "subtotal",
+        "tax",
+        "total",
+    )
+    missing_fields = []
+    for field in fields:
+        value = getattr(invoice, field)
+        if value is None or value == "" or (field == "line_items" and not value):
+            missing_fields.append(field)
+    if not missing_fields:
+        return invoice, confidence
+
+    prompt = (
+        "Read this invoice image and return valid JSON only, using these fields: "
+        "vendor, invoice_number, invoice_date, due_date, line_items "
+        "(description, quantity, unit_price, amount), subtotal, tax, total, currency. "
+        f"Only recover these missing fields: {', '.join(missing_fields)}. "
+        "Use null for anything that is not clearly visible. Do not infer or calculate values. "
+        "Existing OCR text for context:\n" + raw_text
+    )
+
+    try:
+        genai.configure(api_key=api_key)
+        model = genai.GenerativeModel(os.getenv("GEMINI_MODEL", "gemini-1.5-flash"))
+        with Image.open(image_path) as image:
+            response = model.generate_content([prompt, image])
+        cleaned = response.text.strip().strip("`")
+        if cleaned.lower().startswith("json"):
+            cleaned = cleaned[4:].strip()
+        recovered = InvoiceExtraction.model_validate(json.loads(cleaned))
+    except Exception:
+        logger.warning("Gemini could not recover missing fields from the invoice image.", exc_info=True)
+        return invoice, confidence
+
+    recovered_fields = {}
+    for field in missing_fields:
+        value = getattr(recovered, field)
+        if value:
+            recovered_fields[field] = value
+    if not recovered_fields:
+        return invoice, confidence
+
+    return invoice.model_copy(update=recovered_fields), max(confidence, 0.8)
+
+
 def extract_invoice(raw_text: str) -> tuple[InvoiceExtraction, float]:
     api_key = os.getenv("GEMINI_API_KEY")
     if not api_key:
@@ -347,7 +411,6 @@ def extract_invoice(raw_text: str) -> tuple[InvoiceExtraction, float]:
         cleaned = response.text.strip().strip("`")
         if cleaned.lower().startswith("json"):
             cleaned = cleaned[4:].strip()
-        import json
         data = json.loads(cleaned)
         return InvoiceExtraction.model_validate(data), 0.8
     except Exception:

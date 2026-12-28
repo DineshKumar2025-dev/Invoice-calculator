@@ -1,14 +1,17 @@
 import pytest
 import aspose.words as aw
 from docx import Document
+from PIL import Image
 
 from app.extraction import (
     convert_word_to_pdf,
     extract_text,
     local_fallback,
     ocr_image,
+    recover_missing_image_fields,
     split_invoice_sections,
 )
+from app.schemas import InvoiceExtraction
 
 
 def test_local_fallback_extracts_text_dates_and_amounts_with_currency_glyphs():
@@ -95,6 +98,59 @@ def test_ocr_image_joins_rapidocr_recognized_lines(monkeypatch):
     monkeypatch.setattr("app.extraction.ocr_engine", lambda image: OCRResult())
 
     assert ocr_image("invoice.png") == "First line\nSecond line"
+
+
+def test_gemini_image_recovery_fills_only_missing_invoice_fields(monkeypatch, tmp_path):
+    image_path = tmp_path / "invoice.png"
+    Image.new("RGB", (4, 4), "white").save(image_path)
+    requested_prompts = []
+
+    class FakeResponse:
+        text = (
+            '{"vendor":"Gemini Vendor","invoice_number":"G-100",'
+            '"invoice_date":"2026-12-01","subtotal":90,"tax":10,"total":100}'
+        )
+
+    class FakeModel:
+        def generate_content(self, contents):
+            requested_prompts.append(contents[0])
+            assert isinstance(contents[1], Image.Image)
+            return FakeResponse()
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setattr("app.extraction.genai.configure", lambda **_: None)
+    monkeypatch.setattr("app.extraction.genai.GenerativeModel", lambda _: FakeModel())
+    invoice = InvoiceExtraction(vendor="OCR Vendor", total=120)
+
+    recovered, confidence = recover_missing_image_fields(
+        "Invoice number: unreadable",
+        str(image_path),
+        invoice,
+        0.35,
+    )
+
+    assert recovered.vendor == "OCR Vendor"
+    assert recovered.invoice_number == "G-100"
+    assert recovered.subtotal == 90
+    assert recovered.total == 120
+    assert confidence == 0.8
+    assert "invoice_number" in requested_prompts[0]
+    assert "vendor" not in requested_prompts[0].split("Only recover these missing fields: ", 1)[1]
+
+
+def test_gemini_image_recovery_is_skipped_without_api_key(monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    invoice = InvoiceExtraction(vendor="OCR Vendor")
+
+    recovered, confidence = recover_missing_image_fields(
+        "OCR text",
+        "not-an-image.png",
+        invoice,
+        0.35,
+    )
+
+    assert recovered is invoice
+    assert confidence == 0.35
 
 
 def test_splits_new_invoice_numbers_but_keeps_continuation_pages_together():
