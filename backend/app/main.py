@@ -35,10 +35,12 @@ Base.metadata.create_all(bind=fallback_engine)
 if not SUPABASE_CONFIGURED and engine is not fallback_engine:
     Base.metadata.create_all(bind=engine)
 
+
 app = FastAPI(title="InvoiceGuard AI")
+
 allowed_origins = [
     origin.strip()
-    for origin in os.getenv("FRONTEND_ORIGINS", "").split(",")
+    for origin in os.getenv("FRONTEND_URL", "").split(",")
     if origin.strip()
 ]
 
@@ -49,6 +51,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
 
 UPLOAD_DIR = Path(__file__).resolve().parent.parent / "uploads"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
