@@ -36,13 +36,15 @@ if not SUPABASE_CONFIGURED and engine is not fallback_engine:
     Base.metadata.create_all(bind=engine)
 
 app = FastAPI(title="InvoiceGuard AI")
-app.add_middleware(
-    CORSMiddleware,
-    allowed_origins = [
+allowed_origins = [
     origin.strip()
     for origin in os.getenv("FRONTEND_ORIGINS", "").split(",")
     if origin.strip()
 ]
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
