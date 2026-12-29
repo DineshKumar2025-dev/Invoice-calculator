@@ -39,10 +39,12 @@ if not SUPABASE_CONFIGURED and engine is not fallback_engine:
 app = FastAPI(title="InvoiceGuard AI")
 
 allowed_origins = [
-    origin.strip()
+    origin.strip().rstrip("/")
     for origin in os.getenv("FRONTEND_URL", "").split(",")
     if origin.strip()
 ]
+
+
 
 app.add_middleware(
     CORSMiddleware,
