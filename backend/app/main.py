@@ -10,6 +10,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy.orm import Session
 
+import os
+from dotenv import load_dotenv
+load_dotenv()
 from .database import (
     SUPABASE_CONFIGURED,
     fallback_engine,
@@ -35,7 +38,11 @@ if not SUPABASE_CONFIGURED and engine is not fallback_engine:
 app = FastAPI(title="InvoiceGuard AI")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173","https://invoicecalculate.netlify.app",],
+    allowed_origins = [
+    origin.strip()
+    for origin in os.getenv("FRONTEND_ORIGINS", "").split(",")
+    if origin.strip()
+]
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
